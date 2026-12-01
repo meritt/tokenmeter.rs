@@ -12,7 +12,11 @@
 
 #define TOKENMETER_INTERNAL 3
 
-#define TOKENMETER_NOT_UTF8 UINT32_MAX
+#define TOKENMETER_INPUT_TOO_LARGE 4
+
+#define TOKENMETER_TOKENIZATION 5
+
+#define TOKENMETER_MAX_INPUT_BYTES 1048576
 
 typedef struct tokenmeter_groups {
   uint32_t status;
@@ -26,7 +30,7 @@ typedef struct tokenmeter_groups {
 extern "C" {
 #endif // __cplusplus
 
-uint32_t tokenmeter_count(const uint8_t *input, size_t input_len);
+uint32_t tokenmeter_count(const uint8_t *input, size_t input_len, uint32_t *out_count);
 
 void tokenmeter_split(const uint8_t *input,
                       size_t input_len,
@@ -35,7 +39,7 @@ void tokenmeter_split(const uint8_t *input,
 
 void tokenmeter_split_free(struct tokenmeter_groups *split);
 
-void tokenmeter_prepare(void);
+uint32_t tokenmeter_prepare(void);
 
 const char *tokenmeter_encoding(void);
 

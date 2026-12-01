@@ -1,6 +1,6 @@
 {
   "name": "@meritt/tokenmeter-wasm",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Counts the tokens of text in o200k_base with tiktoken's algorithm and splits it into token groups on grapheme boundaries, in WebAssembly",
   "keywords": [
     "gpt",
@@ -25,7 +25,7 @@
   },
   "type": "module",
   "engines": {
-    "node": ">=26.13.0"
+    "node": ">=26.13.1"
   },
   "sideEffects": false,
   "exports": {
@@ -42,12 +42,12 @@
   "devEngines": {
     "packageManager": {
       "name": "pnpm",
-      "version": "^12.15.0",
+      "version": "12.25.1",
       "onFail": "download"
     },
     "runtime": {
       "name": "node",
-      "version": "^26.13.0",
+      "version": "26.14.0",
       "onFail": "error"
     }
   }

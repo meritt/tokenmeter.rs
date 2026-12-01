@@ -1,8 +1,8 @@
-// swift-tools-version: 6.2
+// swift-tools-version: 6.4
 import Foundation
 import PackageDescription
 
-let release: (url: String, checksum: String)? = (url: "https://github.com/meritt/tokenmeter.rs/releases/download/v0.1.0/tokenmeter-v0.1.0-xcframework.zip", checksum: "e0ba7b419970d5cb9f804f01a7b0909117f137221f53987b67e12dfb9c9b7e78")
+let release: (url: String, checksum: String)? = (url: "https://github.com/meritt/tokenmeter.rs/releases/download/v0.2.0/tokenmeter-v0.2.0-xcframework.zip", checksum: "bb7097e02fada05768df70cf395664abf41f78c173e6cfa9dd4f91a2df69f23c")
 
 let local = "packages/swift/TokenMeterFFI.xcframework"
 let ffi: Target
@@ -16,7 +16,7 @@ if FileManager.default.fileExists(atPath: Context.packageDirectory + "/" + local
 
 let package = Package(
     name: "TokenMeter",
-    platforms: [.macOS(.v26)],
+    platforms: [.macOS(.v27)],
     products: [
         .library(name: "TokenMeter", targets: ["TokenMeter"]),
     ],

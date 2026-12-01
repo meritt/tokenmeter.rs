@@ -9,7 +9,7 @@ authors.workspace = true
 repository.workspace = true
 keywords = ["tokenizer", "tiktoken", "bpe", "openai", "tokens"]
 categories = ["text-processing"]
-include = ["src/**/*.rs", "build.rs", "data/*", "Cargo.toml", "LICENSE"]
+include = ["src/**/*.rs", "build.rs", "data/*", "README.md", "LICENSE"]
 
 [dependencies]
 rustc-hash.workspace = true
