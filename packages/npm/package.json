@@ -1,6 +1,6 @@
 {
   "name": "@meritt/tokenmeter-wasm",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Counts the tokens of text in o200k_base with tiktoken's algorithm and splits it into token groups on grapheme boundaries, in WebAssembly",
   "keywords": [
     "gpt",

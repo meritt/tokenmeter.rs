@@ -1,6 +1,7 @@
 use std::path::PathBuf;
 
-use tokenmeter_core::{count, encode};
+use tokenmeter_core::{Error, count, encode, split};
+use unicode_segmentation::UnicodeSegmentation;
 
 struct Case {
     text: String,
@@ -29,13 +30,35 @@ fn case(line: &str) -> Case {
 #[test]
 fn encodes_as_tiktoken() {
     for case in corpus() {
-        assert_eq!(encode(&case.text), case.ids, "{:?}", case.text);
+        assert_eq!(encode(&case.text), Ok(case.ids), "{:?}", case.text);
     }
 }
 
 #[test]
 fn counts_as_tiktoken() {
     for case in corpus() {
-        assert_eq!(count(&case.text), case.ids.len(), "{:?}", case.text);
+        assert_eq!(count(&case.text), Ok(case.ids.len()), "{:?}", case.text);
     }
+}
+
+#[test]
+fn splits_at_original_grapheme_boundaries() -> Result<(), Error> {
+    for case in corpus() {
+        let full = split(&case.text, usize::MAX)?;
+        let mut boundaries = case.text.grapheme_indices(true).map(|(start, grapheme)| start + grapheme.len());
+        let mut end = 0;
+        let mut tokens = 0;
+
+        for group in full.groups {
+            assert!(group.end > end && group.tokens > 0);
+            assert_eq!(boundaries.find(|&boundary| boundary >= group.end), Some(group.end));
+            end = group.end;
+            tokens += group.tokens;
+        }
+        assert_eq!(end, case.text.len());
+        assert_eq!(tokens, case.ids.len());
+        assert_eq!(full.tokens, case.ids.len());
+        assert!(!full.truncated);
+    }
+    Ok(())
 }

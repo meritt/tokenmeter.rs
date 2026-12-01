@@ -157,6 +157,11 @@ fn xcframework(ws: &Workspace, stage: &Path, framework: &Path) -> Result {
     if found.lines().next() != Some(&expected_xcode) {
         return Err(format!("XCFramework needs {expected_xcode}, selected {found}"));
     }
+    let source = root.join("packages/swift/Sources/TokenMeter/TokenMeter.swift");
+    let expected = format!("public static let version = \"{}\"", ws.version);
+    if !fs::read_to_string(&source).map_err(at(source.display()))?.lines().any(|line| line.trim() == expected) {
+        return Err(format!("{} must declare {expected}", source.display()));
+    }
     header(true)?;
     run(ws.release_build(&APPLE_TARGETS)?.env("MACOSX_DEPLOYMENT_TARGET", MACOS))?;
     let libraries = APPLE_TARGETS.map(|target| ws.target.join(format!("{target}/release/lib{NAME}_ffi.a")));

@@ -3,19 +3,23 @@
 
 use std::alloc::{Layout, alloc, dealloc};
 use std::ffi::c_char;
-use std::panic::catch_unwind;
+use std::panic::{UnwindSafe, catch_unwind};
 use std::ptr;
 
-use tokenmeter_core::Split;
+use tokenmeter_core::{Error, Split};
 
 pub const TOKENMETER_OK: u32 = 0;
 pub const TOKENMETER_INVALID_UTF8: u32 = 1;
 pub const TOKENMETER_INVALID_ARGUMENT: u32 = 2;
 pub const TOKENMETER_INTERNAL: u32 = 3;
-pub const TOKENMETER_NOT_UTF8: u32 = u32::MAX;
+pub const TOKENMETER_INPUT_TOO_LARGE: u32 = 4;
+pub const TOKENMETER_TOKENIZATION: u32 = 5;
+pub const TOKENMETER_MAX_INPUT_BYTES: usize = 1_048_576;
+
+const _: () = assert!(TOKENMETER_MAX_INPUT_BYTES == tokenmeter_core::MAX_INPUT_BYTES);
 
 #[repr(C)]
-#[derive(Debug)]
+#[derive(Debug, Default)]
 pub struct tokenmeter_groups {
     pub status: u32,
     pub tokens: u32,
@@ -24,33 +28,68 @@ pub struct tokenmeter_groups {
     pub groups_len: usize,
 }
 
-/// # Safety
-/// `p` is null with `len` zero, or points to `len` readable bytes.
-unsafe fn text<'a>(p: *const u8, len: usize) -> Option<&'a str> {
-    let bytes = match (p.is_null(), len) {
-        (_, 0) => &[][..],
-        (true, _) => return None,
-        // SAFETY: the caller passes `len` readable bytes at `p`.
-        (false, _) => unsafe { std::slice::from_raw_parts(p, len) },
-    };
+#[cfg(target_arch = "wasm32")]
+const _: () = {
+    use std::mem::offset_of;
 
-    std::str::from_utf8(bytes).ok()
+    assert!(size_of::<tokenmeter_groups>() == 20);
+    assert!(align_of::<tokenmeter_groups>() == 4);
+    assert!(offset_of!(tokenmeter_groups, status) == 0);
+    assert!(offset_of!(tokenmeter_groups, tokens) == 4);
+    assert!(offset_of!(tokenmeter_groups, truncated) == 8);
+    assert!(offset_of!(tokenmeter_groups, groups) == 12);
+    assert!(offset_of!(tokenmeter_groups, groups_len) == 16);
+};
+
+fn compute<T>(op: impl FnOnce() -> Result<T, Error> + UnwindSafe) -> Result<T, u32> {
+    catch_unwind(op).map_err(|_| TOKENMETER_INTERNAL)?.map_err(|err| match err {
+        Error::InputTooLarge => TOKENMETER_INPUT_TOO_LARGE,
+        Error::Tokenization => TOKENMETER_TOKENIZATION,
+        Error::Internal => TOKENMETER_INTERNAL,
+    })
 }
 
 /// # Safety
-/// `input` is null with `input_len` zero, or points to `input_len` readable bytes.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn tokenmeter_count(input: *const u8, input_len: usize) -> u32 {
-    // SAFETY: forwarded from the caller.
-    match unsafe { text(input, input_len) } {
-        Some(text) => u32::try_from(tokenmeter_core::count(text)).unwrap_or(u32::MAX - 1),
-        None => TOKENMETER_NOT_UTF8,
+/// A non-null `p` with an accepted length points to `len` readable bytes in
+/// one allocation that remains valid and immutable for the borrow.
+unsafe fn text<'a>(p: *const u8, len: usize) -> Result<&'a str, u32> {
+    if len > TOKENMETER_MAX_INPUT_BYTES {
+        return Err(TOKENMETER_INPUT_TOO_LARGE);
     }
+    if len == 0 {
+        return Ok("");
+    }
+    if p.is_null() {
+        return Err(TOKENMETER_INVALID_ARGUMENT);
+    }
+    // SAFETY: the caller guarantees a readable allocation and the length is bounded.
+    let bytes = unsafe { std::slice::from_raw_parts(p, len) };
+    std::str::from_utf8(bytes).map_err(|_| TOKENMETER_INVALID_UTF8)
 }
 
 /// # Safety
-/// `input` is null with `input_len` zero, or points to `input_len` readable
-/// bytes; `out` points to a writable `tokenmeter_groups`.
+/// A non-null input of accepted length is readable and unmodified for the call in one allocation.
+/// A non-null `out_count` points to a writable, aligned `u32` disjoint from the input.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tokenmeter_count(input: *const u8, input_len: usize, out_count: *mut u32) -> u32 {
+    if out_count.is_null() {
+        return TOKENMETER_INVALID_ARGUMENT;
+    }
+
+    // SAFETY: forwarded from the caller.
+    let count = unsafe { text(input, input_len) }.and_then(|text| compute(|| tokenmeter_core::count(text)));
+    let (tokens, status) = match count {
+        Ok(tokens) => (tokens as u32, TOKENMETER_OK),
+        Err(status) => (0, status),
+    };
+    // SAFETY: the caller provided a non-null writable, aligned output.
+    unsafe { out_count.write(tokens) };
+    status
+}
+
+/// # Safety
+/// A non-null input of accepted length is readable and unmodified for the call in one allocation.
+/// A non-null `out` is aligned, writable, disjoint from the input, and owns no groups.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn tokenmeter_split(
     input: *const u8,
@@ -58,23 +97,16 @@ pub unsafe extern "C" fn tokenmeter_split(
     limit: usize,
     out: *mut tokenmeter_groups,
 ) {
-    let mut result =
-        tokenmeter_groups { status: TOKENMETER_OK, tokens: 0, truncated: 0, groups: ptr::null_mut(), groups_len: 0 };
+    if out.is_null() {
+        return;
+    }
 
     // SAFETY: forwarded from the caller.
-    match unsafe { text(input, input_len) } {
-        None => result.status = TOKENMETER_INVALID_UTF8,
-        Some(_) if u32::try_from(input_len).is_err() => result.status = TOKENMETER_INVALID_ARGUMENT,
-        Some(text) => match catch_unwind(|| tokenmeter_core::split(text, limit)) {
-            Ok(split) => result = groups(&split),
-            Err(_) => result.status = TOKENMETER_INTERNAL,
-        },
-    }
-
-    if !out.is_null() {
-        // SAFETY: the caller passes a writable `tokenmeter_groups`.
-        unsafe { out.write(result) };
-    }
+    let result = unsafe { text(input, input_len) }
+        .and_then(|text| compute(|| tokenmeter_core::split(text, limit).map(|split| groups(&split))));
+    let descriptor = result.unwrap_or_else(|status| tokenmeter_groups { status, ..Default::default() });
+    // SAFETY: the caller provided a non-null writable, aligned output.
+    unsafe { out.write(descriptor) };
 }
 
 fn groups(split: &Split) -> tokenmeter_groups {
@@ -90,8 +122,9 @@ fn groups(split: &Split) -> tokenmeter_groups {
 }
 
 /// # Safety
-/// `split` is null or points to a `tokenmeter_groups` that `tokenmeter_split` wrote
-/// and that has not been released.
+/// A non-null `split` points to an aligned, exclusively writable descriptor from
+/// `tokenmeter_split`. Its pointer and length are unchanged, and the descriptor
+/// uniquely owns any non-null group allocation. Releasing it clears that ownership.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn tokenmeter_split_free(split: *mut tokenmeter_groups) {
     // SAFETY: the caller passes null or a valid `tokenmeter_groups`.
@@ -108,8 +141,8 @@ pub unsafe extern "C" fn tokenmeter_split_free(split: *mut tokenmeter_groups) {
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn tokenmeter_prepare() {
-    tokenmeter_core::prepare();
+pub extern "C" fn tokenmeter_prepare() -> u32 {
+    compute(tokenmeter_core::prepare).err().unwrap_or(TOKENMETER_OK)
 }
 
 #[unsafe(no_mangle)]
@@ -128,12 +161,16 @@ pub extern "C" fn tokenmeter_version() -> *const c_char {
     VERSION.as_ptr()
 }
 
+fn layout(len: usize) -> Option<Layout> {
+    Layout::from_size_align(len, align_of::<tokenmeter_groups>()).ok().filter(|layout| layout.size() > 0)
+}
+
 #[unsafe(no_mangle)]
 pub extern "C" fn tokenmeter_alloc(len: usize) -> *mut u8 {
-    match Layout::array::<u8>(len) {
+    match layout(len) {
         // SAFETY: the layout is valid and not zero-sized.
-        Ok(layout) if len > 0 => unsafe { alloc(layout) },
-        _ => ptr::null_mut(),
+        Some(layout) => unsafe { alloc(layout) },
+        None => ptr::null_mut(),
     }
 }
 
@@ -141,8 +178,8 @@ pub extern "C" fn tokenmeter_alloc(len: usize) -> *mut u8 {
 /// `p` is null or came from `tokenmeter_alloc(len)` and has not been released.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn tokenmeter_dealloc(p: *mut u8, len: usize) {
-    if let (false, Ok(layout)) = (p.is_null(), Layout::array::<u8>(len))
-        && len > 0
+    if !p.is_null()
+        && let Some(layout) = layout(len)
     {
         // SAFETY: `p` came from `tokenmeter_alloc` with this layout.
         unsafe { dealloc(p, layout) };
@@ -159,7 +196,7 @@ mod tests {
     #[cfg_attr(miri, ignore = "builds the whole o200k_base table")]
     fn splits_through_the_abi() {
         let text = "Пользователи — это наше всё.";
-        let mut out = tokenmeter_groups { status: 9, tokens: 0, truncated: 0, groups: ptr::null_mut(), groups_len: 0 };
+        let mut out = tokenmeter_groups { status: 9, ..Default::default() };
 
         // SAFETY: the text and `out` are valid for the call.
         unsafe { tokenmeter_split(text.as_ptr(), text.len(), 200, &raw mut out) };
@@ -171,8 +208,21 @@ mod tests {
         // SAFETY: `out` was written by `tokenmeter_split`.
         unsafe { tokenmeter_split_free(&raw mut out) };
 
-        // SAFETY: the text is valid for the call.
-        assert_eq!(unsafe { tokenmeter_count(text.as_ptr(), text.len()) }, 9);
+        let mut tokens = 0;
+        // SAFETY: the text and count output are valid for the call.
+        assert_eq!(unsafe { tokenmeter_count(text.as_ptr(), text.len(), &raw mut tokens) }, TOKENMETER_OK);
+        assert_eq!(tokens, 9);
+
+        // SAFETY: all three inputs are valid for the call, including a null empty slice.
+        unsafe {
+            assert_eq!(tokenmeter_count(ptr::null(), 0, &raw mut tokens), TOKENMETER_OK);
+            assert_eq!(tokens, 0);
+            assert_eq!(tokenmeter_count(b"a a a".as_ptr(), 5, &raw mut tokens), TOKENMETER_OK);
+            assert_eq!(tokens, 3);
+            assert_eq!(tokenmeter_count([0xff].as_ptr(), 1, &raw mut tokens), TOKENMETER_INVALID_UTF8);
+            assert_eq!(tokens, 0);
+        }
+        assert_eq!(tokenmeter_prepare(), TOKENMETER_OK);
     }
 
     #[test]
@@ -206,24 +256,52 @@ mod tests {
 
     #[test]
     fn refuses_bad_input_before_tokenizing() {
-        let mut out = tokenmeter_groups { status: 9, tokens: 0, truncated: 0, groups: ptr::null_mut(), groups_len: 0 };
+        let mut out = tokenmeter_groups { status: 9, ..Default::default() };
 
-        // SAFETY: the bytes and `out` are valid for the call.
-        unsafe { tokenmeter_split([0xff].as_ptr(), 1, 200, &raw mut out) };
-        assert_eq!(out.status, TOKENMETER_INVALID_UTF8);
-        assert!(out.groups.is_null());
+        let mut count = 3;
+        let invalid_utf8 = [0xff];
+        for (input, len, expected) in [
+            (invalid_utf8.as_ptr(), 1, TOKENMETER_INVALID_UTF8),
+            (ptr::null(), 1, TOKENMETER_INVALID_ARGUMENT),
+            (ptr::null(), TOKENMETER_MAX_INPUT_BYTES + 1, TOKENMETER_INPUT_TOO_LARGE),
+        ] {
+            // SAFETY: the input is null or readable, and both outputs are writable.
+            let status = unsafe {
+                tokenmeter_split(input, len, 200, &raw mut out);
+                tokenmeter_count(input, len, &raw mut count)
+            };
+            assert_eq!(status, expected);
+            assert_eq!(count, 0);
+            assert_eq!((out.status, out.tokens, out.truncated, out.groups_len), (expected, 0, 0, 0));
+            assert!(out.groups.is_null());
+        }
 
-        // SAFETY: a null pointer with a length is refused before it is read.
-        unsafe { tokenmeter_split(ptr::null(), 1, 200, &raw mut out) };
-        assert_eq!(out.status, TOKENMETER_INVALID_UTF8);
+        // SAFETY: null outputs are handled before tokenization.
+        unsafe {
+            tokenmeter_split(b"a".as_ptr(), 1, 200, ptr::null_mut());
+            assert_eq!(tokenmeter_count(b"a".as_ptr(), 1, ptr::null_mut()), TOKENMETER_INVALID_ARGUMENT);
+        }
+    }
 
-        // SAFETY: a null `out` is skipped.
-        unsafe { tokenmeter_split([0xff].as_ptr(), 1, 200, ptr::null_mut()) };
+    #[test]
+    fn maps_computation_failures() {
+        assert_eq!(compute(|| Err::<(), _>(Error::Tokenization)), Err(TOKENMETER_TOKENIZATION));
+        assert_eq!(compute::<()>(|| panic!("test unwind")), Err(TOKENMETER_INTERNAL));
+    }
 
-        // SAFETY: the bytes are valid for the call.
-        assert_eq!(unsafe { tokenmeter_count([0xff].as_ptr(), 1) }, TOKENMETER_NOT_UTF8);
-        // SAFETY: a null pointer with a length is refused before it is read.
-        assert_eq!(unsafe { tokenmeter_count(ptr::null(), 1) }, TOKENMETER_NOT_UTF8);
+    #[test]
+    fn allocates_an_aligned_output_descriptor() {
+        let len = size_of::<tokenmeter_groups>();
+        #[expect(clippy::cast_ptr_alignment, reason = "the C allocator promises descriptor alignment, tested below")]
+        let p = tokenmeter_alloc(len).cast::<tokenmeter_groups>();
+        assert!(!p.is_null() && p.is_aligned());
+        // SAFETY: the invalid UTF-8 is readable, and the aligned allocation holds one descriptor.
+        unsafe {
+            tokenmeter_split([0xff].as_ptr(), 1, 200, p);
+            assert_eq!((*p).status, TOKENMETER_INVALID_UTF8);
+            tokenmeter_split_free(p);
+            tokenmeter_dealloc(p.cast(), len);
+        }
     }
 
     #[test]

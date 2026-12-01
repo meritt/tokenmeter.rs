@@ -426,7 +426,7 @@ dependencies = [
 
 [[package]]
 name = "tokenmeter-core"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "base64 0.23.1",
  "rustc-hash",
@@ -437,7 +437,7 @@ dependencies = [
 
 [[package]]
 name = "tokenmeter-ffi"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "tokenmeter-core",
 ]
@@ -528,7 +528,7 @@ checksum = "8c3b93199df0ab874cdf0c6a94f0a0dc3423fe41f1cafb62b8bd7b1deb277aef"
 
 [[package]]
 name = "xtask"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "cbindgen",
  "serde_json",

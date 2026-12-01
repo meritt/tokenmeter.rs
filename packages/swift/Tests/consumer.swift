@@ -1,3 +1,4 @@
 import TokenMeter
 
-precondition(TokenMeter.count("Пользователи — это наше всё.") == 9)
+let tokens = try TokenMeter.count("Пользователи — это наше всё.")
+precondition(tokens == 9)

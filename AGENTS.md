@@ -36,7 +36,7 @@ CI runs the checks in `.github/workflows/ci.yml`.
 
 ## Rules
 
-- `include/tokenmeter.h`, `tokenmeter-ffi` and the wasm32 offsets in `packages/npm/tokenmeter.js` change together; `cargo xtask header` regenerates the header.
+- `include/tokenmeter.h`, `tokenmeter-ffi` and the wasm32 offsets, statuses and size limit in `packages/npm/tokenmeter.js` change together; `cargo xtask header` regenerates the header.
 - The macOS floor changes together in `Package.swift` and `MACOS` in `xtask`.
 - Corpus update: change the tiktoken version in `testdata/o200k.sha256`, then `cargo xtask corpus`. A corpus failure is a defect in this code. `TOKENMETER_CORPUS` overrides its path.
 - `build.rs` refuses a table whose SHA-256 differs from the one tiktoken pins.
@@ -45,7 +45,7 @@ CI runs the checks in `.github/workflows/ci.yml`.
 
 ## Release
 
-1. In the version branch, update the workspace and npm versions, workspace entries in Cargo.lock, and the Swift version in `readme.md`. Run `cargo xtask pin` with the release toolchain to package and check the actual XCFramework ZIP and update Package.swift in the same change. When using a candidate from the macOS PR job, pass its directory to `cargo xtask pin`. Commit the Swift pin with the version.
+1. In the version branch, update the workspace and npm versions, workspace entries in Cargo.lock, the expected Swift version, and the Swift version in `readme.md`. Run `cargo xtask pin` with the release toolchain to package and check the actual XCFramework ZIP and update Package.swift in the same change. When using a candidate from the macOS PR job, pass its directory to `cargo xtask pin`. Commit the Swift pin with the version.
 2. Merge the reviewed change to main. Main CI checks the Swift URL and checksum against its ZIP. Put an annotated tag (`git tag -a`) on the exact commit whose successful push CI produced the release set. The set is kept for seven days; after that, rerun all jobs of that CI run before tagging. Immutable releases must be enabled in the repository settings.
 3. The tag workflow selects the successful main push for the tag commit and downloads its release set. It verifies the version, source commit, file list, checksums and Swift pin, reads back the draft assets, verifies the immutable release and ships its npm tarball to GitHub Packages. Retrying a published version requires the existing archive integrity to match.
 4. After Release succeeds, the publisher downloads `tokenmeter-vX.Y.Z-npm.tgz` from the immutable release and runs `pnpm publish /path/to/tokenmeter-vX.Y.Z-npm.tgz --access public`. From a clean checkout of the same tag, run `cargo publish -p tokenmeter-core --locked`. Scope registry credentials to publishing the relevant package, keep their lifetimes short and store them in the publisher's credential manager.

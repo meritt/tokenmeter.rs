@@ -33,33 +33,62 @@ private func corpus() throws -> [(text: String, tokens: Int)] {
 
     #expect(!cases.isEmpty)
     for (text, tokens) in cases {
-        #expect(TokenMeter.count(text) == tokens, "\(text.debugDescription)")
+        #expect(try TokenMeter.count(text) == tokens, "\(text.debugDescription)")
     }
 }
 
-@Test func countsAPhraseFromTheSite() {
+@Test func countsAPhraseFromTheSite() throws {
+    try TokenMeter.prepare()
     #expect(TokenMeter.encoding == "o200k_base")
-    #expect(TokenMeter.count("Пользователи — это наше всё.") == 9)
-    #expect(TokenMeter.count("") == 0)
+    #expect(try TokenMeter.count("Пользователи — это наше всё.") == 9)
+    #expect(try TokenMeter.count("") == 0)
 }
 
 @Test func splitsIntoGroupsThatJoinIntoTheText() throws {
     let text = "👩🏽‍💻 é 🇷🇺 ไทย\r\nfn main() {}"
-    let split = try TokenMeter.split(text)
+    let split = try TokenMeter.split(text, limit: 200)
 
     #expect(split.groups.map(\.text).joined() == text)
-    #expect(split.tokens == TokenMeter.count(text))
+    #expect(try TokenMeter.count(text) == split.tokens)
     #expect(!split.truncated)
     #expect(split.groups.contains { $0.text.contains("👩🏽‍💻") })
 }
 
 @Test func stopsAtTheLimit() throws {
-    let split = try TokenMeter.split(String(repeating: "слово ", count: 1000), limit: 200)
+    let text = String(repeating: "слово ", count: 1000)
+    let split = try TokenMeter.split(text)
 
+    #expect(try TokenMeter.split(text, limit: 200) == split)
     #expect(split.groups.count == 200)
     #expect(split.truncated)
 }
 
 @Test func refusesANegativeLimit() {
     #expect(throws: TokenMeterError.invalidArgument) { try TokenMeter.split("a", limit: -1) }
+}
+
+@Test func refusesAnIncompatibleBinary() {
+    #expect(throws: TokenMeterError.version) { try TokenMeter.checkVersion("0.1.0") }
+}
+
+@Test func distinguishesErrorsFromThreeTokens() throws {
+    #expect(try TokenMeter.count("a a a") == 3)
+    let tooLarge = String(repeating: "é", count: 524_289)
+    #expect(throws: TokenMeterError.inputTooLarge) { try TokenMeter.count(tooLarge) }
+    #expect(throws: TokenMeterError.inputTooLarge) { try TokenMeter.split(tooLarge, limit: 1) }
+    #expect(try TokenMeter.count("a") == 1)
+}
+
+@Test func preservesGroupBytesAndLimits() throws {
+    let text = "\u{feff}ab\u{feff}cd\r\n👩🏽‍💻🇷🇺"
+    let full = try TokenMeter.split(text, limit: Int(UInt32.max))
+    #expect(Array(full.groups.map(\.text).joined().utf8) == Array(text.utf8))
+    #expect(full.groups.map(\.tokens).reduce(0, +) == full.tokens)
+    for limit in [0, 1, full.groups.count - 1, full.groups.count] {
+        let partial = try TokenMeter.split(text, limit: limit)
+        #expect(partial.groups == Array(full.groups.prefix(limit)))
+        #expect(partial.tokens == full.tokens)
+        #expect(partial.truncated == (limit < full.groups.count))
+    }
+    #expect(throws: TokenMeterError.invalidArgument) { try TokenMeter.split(text, limit: Int(UInt32.max) + 1) }
 }
