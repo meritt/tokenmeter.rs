@@ -50,10 +50,6 @@ Dependencies point down only. Bindings add no policy: they marshal arguments, ma
 
 ## Distribution
 
-| Artifact | Consumer |
-|---|---|
-| `tokenmeter-core` crate | crates.io |
-| `tokenmeter-vX.Y.Z-npm.tgz`, package `@meritt/tokenmeter-wasm` | npmjs.com |
-| `tokenmeter-vX.Y.Z-xcframework.zip` | SwiftPM, through `Package.swift`, macOS 26 |
+The workspace builds the Rust crate, `@meritt/tokenmeter-wasm` and a Swift binary ZIP. All three distributions carry the project license.
 
-The release set is reproducible: the tarball and the zip have fixed entry order, times and modes. The checksum pinned in `Package.swift` before tagging is therefore the checksum of the tagged build.
+`cargo xtask dist` builds and checks the archives for one source revision. It installs the npm tarball, extracts the Swift ZIP, tests both clients and runs a separate SwiftPM application. Archive creation fixes timestamps in UTC, permissions and member order. Release compilation remaps workspace, target and dependency paths. `cargo xtask pin` records the real ZIP's SHA-256 in the same change as the version. CI uses the xcode-27 runner and Xcode 27.2 as pinned in `.xcode-version`. Both packaging and release verification check the selected Xcode version. The annotated tag takes the verified archives from the successful main push at that commit. GitHub Packages gets the verified release tarball. The owner publishes npmjs and crates.io manually. See [release instructions](../AGENTS.md#release).

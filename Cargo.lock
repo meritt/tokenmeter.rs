@@ -532,6 +532,7 @@ version = "0.1.0"
 dependencies = [
  "cbindgen",
  "serde_json",
+ "tempfile",
 ]
 
 [[package]]

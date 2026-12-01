@@ -1,4 +1,4 @@
-# tokenmeter
+# AGENTS.md
 
 Rust core behind a C ABI, shipped as a crate, a WebAssembly npm package and a Swift package. Design: [docs/architecture.md](docs/architecture.md).
 
@@ -14,7 +14,7 @@ Rust core behind a C ABI, shipped as a crate, a WebAssembly npm package and a Sw
 
 ## Toolchain
 
-rustup (pinned by `rust-toolchain.toml`; not Homebrew `rust`), macOS 26 with Xcode 26, Node.js per `.nvmrc`, pnpm 12, `wasm-opt` from binaryen 133 (`WASM_OPT` overrides the path), `uv` for `cargo xtask corpus`.
+rustup (pinned by `rust-toolchain.toml`; not Homebrew `rust`), Xcode 27.2 (pinned by `.xcode-version`, deployment target macOS 27.0), Node.js per `.nvmrc`, pnpm 12.25.1, `wasm-opt` from binaryen 133 (`WASM_OPT` overrides the path), `uv` for `cargo xtask corpus`.
 
 ## Checks
 
@@ -28,11 +28,11 @@ cargo xtask corpus --check
 cargo deny --locked check
 cargo test --workspace --locked
 cargo package -p tokenmeter-core --locked
-cargo +nightly-2026-11-01 miri test -p tokenmeter-ffi --locked
+cargo +nightly-2026-12-01 miri test -p tokenmeter-ffi --locked
 cargo xtask dist
 ```
 
-CI runs the same set and `cargo semver-checks` against the last release: `.github/workflows/ci.yml`.
+CI runs the checks in `.github/workflows/ci.yml`.
 
 ## Rules
 
@@ -40,53 +40,14 @@ CI runs the same set and `cargo semver-checks` against the last release: `.githu
 - The macOS floor changes together in `Package.swift` and `MACOS` in `xtask`.
 - Corpus update: change the tiktoken version in `testdata/o200k.sha256`, then `cargo xtask corpus`. A corpus failure is a defect in this code. `TOKENMETER_CORPUS` overrides its path.
 - `build.rs` refuses a table whose SHA-256 differs from the one tiktoken pins.
-- No comments in code beyond `SAFETY:` notes, `# Safety` sections and constraints the code cannot express; design goes to `docs/architecture.md`.
+- Document the public Rust API in rustdoc. Use other comments for `SAFETY:` notes, `# Safety` sections and constraints the code cannot express. Design goes to `docs/architecture.md`.
 - Commit messages: one Russian line, present-tense verb.
 
 ## Release
 
-1. Set `version` in `Cargo.toml` (`[workspace.package]`) and `packages/npm/package.json`; merge to `main`.
-2. Take the release set CI built for that commit and pin it:
+1. In the version branch, update the workspace and npm versions, workspace entries in Cargo.lock, and the Swift version in `readme.md`. Run `cargo xtask pin` with the release toolchain to package and check the actual XCFramework ZIP and update Package.swift in the same change. When using a candidate from the macOS PR job, pass its directory to `cargo xtask pin`. Commit the Swift pin with the version.
+2. Merge the reviewed change to main. Main CI checks the Swift URL and checksum against its ZIP. Put an annotated tag (`git tag -a`) on the exact commit whose successful push CI produced the release set. The set is kept for seven days; after that, rerun all jobs of that CI run before tagging. Immutable releases must be enabled in the repository settings.
+3. The tag workflow selects the successful main push for the tag commit and downloads its release set. It verifies the version, source commit, file list, checksums and Swift pin, reads back the draft assets, verifies the immutable release and ships its npm tarball to GitHub Packages. Retrying a published version requires the existing archive integrity to match.
+4. After Release succeeds, the publisher downloads `tokenmeter-vX.Y.Z-npm.tgz` from the immutable release and runs `pnpm publish /path/to/tokenmeter-vX.Y.Z-npm.tgz --access public`. From a clean checkout of the same tag, run `cargo publish -p tokenmeter-core --locked`. Scope registry credentials to publishing the relevant package, keep their lifetimes short and store them in the publisher's credential manager.
 
-   ```bash
-   gh run download <run-id> --repo meritt/tokenmeter.rs --name release-set --dir /tmp/tokenmeter-set
-   ```
-
-   ```bash
-   cargo xtask pin /tmp/tokenmeter-set
-   ```
-
-3. Merge the pin to `main`, tag it and push the tag:
-
-   ```bash
-   git tag -a vX.Y.Z -m "vX.Y.Z"
-   ```
-
-   ```bash
-   git push origin vX.Y.Z
-   ```
-
-4. Once the Release workflow is green, publish the released tarball and the tagged crate:
-
-   ```bash
-   gh release download vX.Y.Z --repo meritt/tokenmeter.rs --pattern tokenmeter-vX.Y.Z-npm.tgz --dir /tmp/tokenmeter-npm
-   ```
-
-   ```bash
-   pnpm publish /tmp/tokenmeter-npm/tokenmeter-vX.Y.Z-npm.tgz --access public
-   ```
-
-   ```bash
-   git checkout vX.Y.Z && cargo publish -p tokenmeter-core --locked
-   ```
-
-Repository settings: immutable releases enabled.
-
-Recovery:
-
-| Failed at | Action |
-|---|---|
-| Identity, Gates, Build | rerun; for a code fix delete the tag (`git push origin :refs/tags/vX.Y.Z`), fix on `main`, tag again |
-| Draft, Readback, Publish | `gh release delete vX.Y.Z --repo meritt/tokenmeter.rs --yes`, rerun |
-| Immutability | rerun the failed job |
-| Published release is wrong | release the next patch version |
+A missing successful main build or a mismatched pin stops publication. Rerun failed jobs for a transient failure. Correct source or pin errors before publishing. A correction to an immutable release requires a new version.
